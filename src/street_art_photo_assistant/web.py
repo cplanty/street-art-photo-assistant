@@ -52,6 +52,7 @@ from .sac import (
     exchange_pkce_code,
     fetch_my_edits,
     fetch_collections,
+    fetch_artist_profile,
     oauth_authorization_url,
     refresh_city_artists,
     request_media_upload,
@@ -966,6 +967,18 @@ def create_app(
             "added": added,
             "path": str(destination_path),
         })
+
+    @app.get("/api/artists/profile")
+    def artist_profile():
+        if not _is_local_request():
+            return jsonify({"ok": False, "error": "Local access only"}), 403
+        try:
+            profile = fetch_artist_profile(str(request.args.get("slug") or ""))
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 502
+        return jsonify({"ok": True, **profile})
 
     @app.post("/api/artists/catalog")
     def refresh_artist_catalog():

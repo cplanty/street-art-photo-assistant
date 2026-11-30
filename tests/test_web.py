@@ -421,6 +421,28 @@ class WebTests(unittest.TestCase):
 
         self.assertEqual(400, response.status_code)
 
+    def test_artist_profile_prefill_is_local_read_only_and_reports_errors(self):
+        with patch("street_art_photo_assistant.web.fetch_artist_profile", return_value={
+            "slug": "public-artist", "name": "Public Artist", "instagram": "artist.handle",
+        }) as fetch:
+            response = self.client.get("/api/artists/profile?slug=public-artist")
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("artist.handle", response.get_json()["instagram"])
+            fetch.assert_called_once_with("public-artist")
+            response = self.client.get(
+                "/api/artists/profile?slug=public-artist",
+                environ_base={"REMOTE_ADDR": "192.0.2.1"},
+            )
+            self.assertEqual(403, response.status_code)
+            self.assertEqual(1, fetch.call_count)
+        with patch("street_art_photo_assistant.web.fetch_artist_profile",
+                   side_effect=RuntimeError("SAC unavailable")):
+            response = self.client.get("/api/artists/profile?slug=public-artist")
+            self.assertEqual(502, response.status_code)
+            self.assertIn("SAC unavailable", response.get_json()["error"])
+        self.assertEqual(400, self.client.get("/api/artists/profile?slug=..").status_code)
+        self.assertFalse((self.root / "data" / "artists.csv").exists())
+
     def test_catalogue_fills_blank_names_and_suggests_unmapped_tags(self):
         artists = self.root / "data" / "artists.csv"
         artists.parent.mkdir(parents=True, exist_ok=True)

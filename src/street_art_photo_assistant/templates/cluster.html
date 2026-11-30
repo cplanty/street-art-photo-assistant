@@ -590,6 +590,8 @@ function maybeAddArtistToCsv(tag) {
     const destinationInput = document.getElementById('artist-csv-destination');
     const error = document.getElementById('artist-csv-error');
     let settled = false;
+    let lookupId = 0, autoName = '', autoInstagram = '';
+    let nameEdited = false, instagramEdited = false;
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -602,6 +604,37 @@ function maybeAddArtistToCsv(tag) {
     instagramInput.value = '';
     destinationInput.value = 'main';
     error.textContent = '';
+    nameInput.oninput = () => { nameEdited = true; };
+    instagramInput.oninput = () => { instagramEdited = true; };
+    slugInput.oninput = () => { lookupId++; };
+    const prefillProfile = async () => {
+      const id = ++lookupId, slug = slugInput.value.trim();
+      if (autoInstagram && instagramInput.value === autoInstagram && !instagramEdited) {
+        instagramInput.value = '';
+      }
+      if (autoName && nameInput.value === autoName && !nameEdited) nameInput.value = '';
+      autoInstagram = ''; autoName = ''; error.textContent = '';
+      if (!slug) return;
+      try {
+        const response = await fetch(`/api/artists/profile?slug=${encodeURIComponent(slug)}`);
+        const profile = await response.json();
+        if (settled || id !== lookupId) return;
+        if (!response.ok || !profile.ok) throw new Error(profile.error || 'SAC profile lookup failed');
+        if (!instagramEdited && !instagramInput.value.trim()) {
+          instagramInput.value = profile.instagram || '';
+          autoInstagram = instagramInput.value;
+        }
+        if (!nameEdited && !nameInput.value.trim()) {
+          nameInput.value = profile.name || '';
+          autoName = nameInput.value;
+        }
+      } catch (lookupError) {
+        if (!settled && id === lookupId) {
+          error.textContent = `${lookupError.message}; enter the fields manually.`;
+        }
+      }
+    };
+    slugInput.onchange = prefillProfile;
     document.getElementById('artist-csv-cancel').onclick = finish;
     dialog.oncancel = event => {
       event.preventDefault();
@@ -623,6 +656,7 @@ function maybeAddArtistToCsv(tag) {
       }
     };
     dialog.showModal();
+    if (slugInput.value) prefillProfile();
     (slugInput.value ? instagramInput : slugInput).focus();
   });
 }

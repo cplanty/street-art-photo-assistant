@@ -107,7 +107,12 @@ catalogue include direct Street Art Cities and Instagram links beside both
 common and photo-specific tags.
 When a newly added non-internal tag is absent from both artist catalogues, a
 helper asks the user to confirm its Street Art Cities slug and Instagram
-handle. Its destination selector defaults to the committed `artists.csv`, with
+handle. Existing candidate name/slug suggestions remain prefilled. When the
+popup has a slug (or it is changed), it reads that artist's public SAC profile
+to fill the empty Instagram field from the artist's own social links. Typed
+values are preserved and stale replies are ignored. Lookup failures are shown
+without blocking manual entry; only Save writes the CSV.
+Its destination selector defaults to the committed `artists.csv`, with
 the gitignored `artists.local.csv` available for user-only additions. A missing
 selected file is created automatically. Tags beginning with `_` never trigger
 this helper.

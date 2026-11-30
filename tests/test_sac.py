@@ -5,7 +5,7 @@ from base64 import urlsafe_b64decode
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import parse_qs, urlparse
 
 import requests
@@ -24,9 +24,11 @@ from street_art_photo_assistant.sac import (
     exchange_pkce_code,
     fetch_collections,
     fetch_my_edits,
+    fetch_artist_profile,
     load_artist_mapping,
     nearby_candidates,
     oauth_authorization_url,
+    parse_artist_profile,
     refresh_city,
     refresh_city_api,
     refresh_city_artists,
@@ -54,6 +56,52 @@ class FakeResponse:
 
 
 class SACTests(unittest.TestCase):
+    def profile_page(self, links, slug="public-artist"):
+        flight = json.dumps({"artist": {
+            "id": slug, "title": "Public Artist", "type": "Artist",
+            "socialLinks": links,
+        }})
+        return ('<a href="https://instagram.com/provider">Instagram</a>'
+                '<script>self.__next_f.push(' + json.dumps([1, flight]) + ')</script>')
+
+    def test_profile_reads_artist_social_links_not_unrelated_instagram_links(self):
+        page = self.profile_page([
+            {"type": "website", "url": "https://instagram.com/wrong.artist"},
+            {"type": "instagram", "url": "https://www.instagram.com/artist.handle/?hl=en"},
+        ])
+        self.assertEqual({
+            "slug": "public-artist", "name": "Public Artist",
+            "instagram": "artist.handle",
+        }, parse_artist_profile(page, "public-artist"))
+        with self.assertRaisesRegex(ValueError, "no matching artist"):
+            parse_artist_profile(page, "different")
+        for links in ([], [{"type": "instagram", "url": "https://instagram.com/p/post"}],
+                      [{"type": "instagram", "url": "https://instagram.com.evil.test/handle"}]):
+            with self.subTest(links=links):
+                self.assertEqual("", parse_artist_profile(
+                    self.profile_page(links), "public-artist")["instagram"])
+        with self.assertRaisesRegex(ValueError, "no matching artist"):
+            parse_artist_profile("<html>Unavailable</html>", "public-artist")
+
+    def test_profile_download_bounds_and_invalid_slug(self):
+        response = MagicMock(status_code=200)
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [self.profile_page([]).encode()]
+        client = Mock()
+        client.get.return_value = response
+        self.assertEqual("", fetch_artist_profile(
+            "public-artist", session=client)["instagram"])
+        self.assertFalse(client.get.call_args.kwargs["allow_redirects"])
+        with self.assertRaises(ValueError):
+            fetch_artist_profile("../other", session=client)
+        self.assertEqual(1, client.get.call_count)
+        response.iter_content.return_value = [b"x" * (4 * 1024 * 1024 + 1)]
+        with self.assertRaisesRegex(RuntimeError, "size limit"):
+            fetch_artist_profile("public-artist", session=client)
+        response.status_code = 302
+        with self.assertRaisesRegex(RuntimeError, "HTTP 200"):
+            fetch_artist_profile("public-artist", session=client)
+
     def marker_item(self):
         return {
             "id": "marker-1",

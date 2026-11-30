@@ -542,6 +542,62 @@ def _normalize_artist(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def parse_artist_profile(page: str, slug: str) -> dict[str, str]:
+    """Read only the requested artist's structured profile, not footer links."""
+    chunks = []
+    for script in re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, re.S | re.I):
+        match = re.fullmatch(r"\s*self\.__next_f\.push\((.*)\)\s*;?\s*", script, re.S)
+        if match:
+            payload = json.loads(match.group(1))
+            if isinstance(payload, list) and len(payload) > 1 and isinstance(payload[1], str):
+                chunks.append(payload[1])
+    data = "".join(chunks)
+    for match in re.finditer(r'"artist"\s*:\s*(\{)', data):
+        artist, _ = json.JSONDecoder().raw_decode(data[match.start(1):])
+        if artist.get("id") != slug or artist.get("type") != "Artist":
+            continue
+        handle = ""
+        for link in artist.get("socialLinks") or []:
+            if link.get("type") != "instagram":
+                continue
+            url = urlparse(link.get("url") or "")
+            candidate = url.path.strip("/")
+            if (url.scheme == "https"
+                    and url.netloc.lower() in {"instagram.com", "www.instagram.com"}
+                    and re.fullmatch(r"[A-Za-z0-9._]{1,30}", candidate)
+                    and candidate.lower() not in {"p", "reel", "reels", "stories", "explore"}):
+                handle = candidate
+                break
+        return {"slug": slug, "name": artist.get("title") or "", "instagram": handle}
+    raise ValueError("SAC page has no matching artist profile")
+
+
+def fetch_artist_profile(
+    slug: str, *, session: requests.Session | None = None,
+) -> dict[str, str]:
+    """Fetch bounded public profile data without authentication or redirects."""
+    if not CITY_RE.fullmatch(slug):
+        raise ValueError("A valid SAC artist slug is required")
+    client = session or requests.Session()
+    try:
+        with client.get(
+            f"{BASE_URL}/artists/{slug}",
+            headers={"User-Agent": USER_AGENT},
+            timeout=10, stream=True, allow_redirects=False,
+        ) as response:
+            response.raise_for_status()
+            if response.status_code != 200:
+                raise RuntimeError("SAC artist profile did not return HTTP 200")
+            content = bytearray()
+            for chunk in response.iter_content(65536):
+                content.extend(chunk)
+                if len(content) > 4 * 1024 * 1024:
+                    raise RuntimeError("SAC artist profile exceeds the size limit")
+        return parse_artist_profile(content.decode("utf-8"), slug)
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"SAC artist profile lookup failed: {exc}") from exc
+
+
 def refresh_city_artists(
     city: str,
     cache_directory: Path,
